@@ -7,8 +7,11 @@
  * @property session $session
  * @property cart $cart
  * @property input $input
+ * @property output $output
+ * @property router $router
  * @property db $db
  * @property User_model $User_model
+ * @property Login_rate_limiter $login_rate_limiter
  */
 
 class Auth extends CI_Controller
@@ -18,6 +21,7 @@ class Auth extends CI_Controller
 		parent::__construct();
 		$this->load->model('User_model');
 		$this->load->library('form_validation');
+		$this->load->library('login_rate_limiter');
 	}
 
 	// HALAMAN FORM LOGIN
@@ -35,28 +39,104 @@ class Auth extends CI_Controller
 	// PROSES LOGIN
 	function login()
 	{
-		$this->load->library('form_validation');
-
-		$this->form_validation->set_rules('username', 'Username', 'trim|required|strip_tags');
-		$this->form_validation->set_rules('password', 'Password', 'trim|required');
-
-		if ($this->form_validation->run() == TRUE) {
-			$this->form_validation->set_rules('token', 'token', 'callback_check_login');
-			if ($this->form_validation->run() == FALSE) {
-				//Jika login gagal
-				$status['status'] = 0;
-				$status['error'] = validation_errors();
-			} else {
-				//Jika sukses
-				$status['status'] = 1;
-			}
-		} else {
-			//Jika form validasi gagal
-			$status['status'] = 0;
-			$status['error'] = validation_errors();
+		if (strtoupper($this->input->method(TRUE)) !== 'POST') {
+			$this->output->set_status_header(405);
+			echo json_encode(array(
+				'status' => 0,
+				'error' => '<p>Metode request tidak diizinkan.</p>',
+			));
+			return;
 		}
 
-		echo json_encode($status);
+		$client_ip = $this->login_rate_limiter->get_client_ip();
+
+		// 1. Cek rate limit per IP sebelum validasi/query database
+		$ip_lock = $this->login_rate_limiter->check_login_ip($client_ip);
+		if (!$ip_lock['allowed']) {
+			$this->_send_rate_limit_response($ip_lock['retry_after'], 'login_ip', $client_ip);
+			return;
+		}
+
+		$ip_burst = $this->login_rate_limiter->consume_login_ip_burst($client_ip);
+		if (!$ip_burst['allowed']) {
+			$this->_send_rate_limit_response($ip_burst['retry_after'], 'login_ip', $client_ip);
+			return;
+		}
+
+		// 2. Validasi input server-side
+		$this->form_validation->set_rules('username', 'Username', 'trim|required|max_length[100]|strip_tags');
+		$this->form_validation->set_rules('password', 'Password', 'trim|required|max_length[255]');
+
+		if ($this->form_validation->run() == FALSE) {
+			echo json_encode(array(
+				'status' => 0,
+				'error' => validation_errors(),
+			));
+			return;
+		}
+
+		$username = (string) $this->input->post('username', TRUE);
+		$password = (string) $this->input->post('password', TRUE);
+
+		// 3. Cek rate limit per username/email sebelum query database
+		$id_check = $this->login_rate_limiter->check_login_identifier($username);
+		if (!$id_check['allowed']) {
+			$this->_send_rate_limit_response($id_check['retry_after'], 'login_identifier', $client_ip, $username);
+			return;
+		}
+
+		// 4. Proses autentikasi eksisting
+		$login = $this->access->login($username, $password);
+		if ($login == 1) {
+			$this->login_rate_limiter->clear_login_identifier($username);
+			$user_email = (string) $this->session->userdata('email');
+			if ($user_email !== '') {
+				$this->login_rate_limiter->clear_login_identifier($user_email);
+			}
+
+			$this->session->sess_regenerate(FALSE);
+			echo json_encode(array('status' => 1));
+			return;
+		}
+
+		// 5. Catat kegagalan dan terapkan lockout proporsional jika batas tercapai
+		$fail_state = $this->login_rate_limiter->record_login_failure($client_ip, $username);
+		if (!empty($fail_state['ip_locked']) || !empty($fail_state['identifier_locked'])) {
+			$context = !empty($fail_state['ip_locked']) ? 'login_ip' : 'login_identifier';
+			$this->_send_rate_limit_response((int) $fail_state['retry_after'], $context, $client_ip, $username);
+			return;
+		}
+
+		// Pesan seragam untuk mencegah username enumeration
+		echo json_encode(array(
+			'status' => 0,
+			'error' => '<p>Username atau password yang dimasukkan salah.</p>',
+		));
+	}
+
+	/**
+	 * Kirim respons HTTP 429 beserta header Retry-After dan catat log keamanan.
+	 *
+	 * @param int $retry_after
+	 * @param string $context
+	 * @param string $client_ip
+	 * @param string $identifier
+	 * @return void
+	 */
+	private function _send_rate_limit_response($retry_after, $context, $client_ip, $identifier = '')
+	{
+		$retry_seconds = max(1, (int) $retry_after);
+		$masked_id = $identifier !== '' ? substr($this->login_rate_limiter->normalize_identifier($identifier), 0, 32) : '-';
+		log_message('error', '[AUTH_RATE_LIMIT] context=' . $context . ' ip=' . $client_ip . ' id=' . $masked_id . ' retry_after=' . $retry_seconds);
+
+		$this->output->set_status_header(429);
+		$this->output->set_header('Retry-After: ' . $retry_seconds);
+
+		echo json_encode(array(
+			'status' => 0,
+			'error' => '<p>' . $this->login_rate_limiter->format_retry_message($retry_seconds, $context) . '</p>',
+			'retry_after' => $retry_seconds,
+		));
 	}
 
 	// PROSES LOGOUT
@@ -70,19 +150,21 @@ class Auth extends CI_Controller
 
 	function check_login()
 	{
+		if ($this->router->fetch_method() === 'check_login') {
+			show_404();
+			return;
+		}
+
 		$username = $this->input->post('username', TRUE);
 		$password = $this->input->post('password', TRUE);
 
 		$login = $this->access->login($username, $password);
 		if ($login == 1) {
 			return TRUE;
-		} else if ($login == 2) {
-			$this->form_validation->set_message('check_login', 'Password yang dimasukkan salah');
-			return FALSE;
-		} else {
-			$this->form_validation->set_message('check_login', 'Username yang dimasukkan tidak dikenal');
-			return FALSE;
 		}
+
+		$this->form_validation->set_message('check_login', 'Username atau password yang dimasukkan salah.');
+		return FALSE;
 	}
 
 	public function _rules()

@@ -5,11 +5,13 @@
  * @property load $load
  * @property form_validation $form_validation
  * @property input $input
+ * @property output $output
  * @property security $security
  * @property session $session
  * @property uri $uri
  * @property email $email
  * @property User_model $User_model
+ * @property Login_rate_limiter $login_rate_limiter
  */
 
 class Lupapassword extends CI_Controller
@@ -19,11 +21,31 @@ class Lupapassword extends CI_Controller
         parent::__construct();
         $this->load->model('User_model');
         $this->load->library('form_validation');
+        $this->load->library('login_rate_limiter');
         $this->config->load('general');
     }
 
     public function index()
     {
+        if (strtoupper($this->input->method(TRUE)) === 'POST') {
+            $client_ip = $this->login_rate_limiter->get_client_ip();
+            $raw_email = (string) $this->input->post('email', TRUE);
+            $limit = $this->login_rate_limiter->consume_forgot_password($client_ip, $raw_email);
+
+            if (!$limit['allowed']) {
+                $retry_seconds = max(1, (int) $limit['retry_after']);
+                log_message('error', '[FORGOT_RATE_LIMIT] reason=' . $limit['reason'] . ' ip=' . $client_ip . ' retry_after=' . $retry_seconds);
+                $this->output->set_status_header(429);
+                $this->output->set_header('Retry-After: ' . $retry_seconds);
+
+                $data['title'] = 'Silahkan masukan email';
+                $data['email'] = $raw_email;
+                $data['rate_limit_error'] = $this->login_rate_limiter->format_retry_message($retry_seconds, 'forgot_password');
+                $this->load->view('auth/lupa_password', $data);
+                return;
+            }
+        }
+
         $this->form_validation->set_rules('email', 'Email', 'required|valid_email');
 
         if ($this->form_validation->run() == FALSE) {

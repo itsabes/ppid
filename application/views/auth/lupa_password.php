@@ -100,9 +100,18 @@
         </div>
         <?= form_open('lupaPassword', 'id="form-lupa-password"') ?>
         <div class="body bg-white">
+          <?php if (!empty($rate_limit_error)) : ?>
+            <div class="alert alert-danger" style="padding: 8px 12px; font-size: 13px;">
+              <?= html_escape($rate_limit_error); ?>
+            </div>
+          <?php elseif ($this->session->flashdata('error')) : ?>
+            <div class="alert alert-danger" style="padding: 8px 12px; font-size: 13px;">
+              <?= html_escape($this->session->flashdata('error')); ?>
+            </div>
+          <?php endif; ?>
           <div class="form-group">
             <label for="email">Email</label>
-            <input type="text" name="email" id="email" class="form-control" placeholder="Email .." value="<?= $email; ?>">
+            <input type="text" name="email" id="email" class="form-control" placeholder="Email .." value="<?= html_escape($email); ?>">
             <?= form_error('email') ?>
           </div>
         </div>

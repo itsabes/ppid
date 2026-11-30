@@ -153,18 +153,43 @@
 
       //Form Login            
       $('#form-login').submit(function() {
+        var $submitBtn = $('#submit');
+        $submitBtn.prop('disabled', true);
+        $('#form-pesan').html('');
+
         $.ajax({
           url: "<?= site_url() ?>auth/login",
           type: "POST",
           data: $('#form-login').serialize(),
           cache: false,
           success: function(respon) {
-            var obj = $.parseJSON(respon);
+            var obj = (typeof respon === 'string') ? $.parseJSON(respon) : respon;
             if (obj.status == 1) {
               window.open("<?= site_url() ?>dashboard", "_self")
             } else {
               $('#form-pesan').html(obj.error);
             }
+          },
+          error: function(xhr) {
+            var msg = 'Terjadi kesalahan saat memproses login. Silakan coba lagi.';
+            if (xhr && xhr.responseText) {
+              try {
+                var errObj = $.parseJSON(xhr.responseText);
+                if (errObj && errObj.error) {
+                  msg = errObj.error;
+                }
+              } catch (e) {
+                if (xhr.status === 429) {
+                  msg = 'Terlalu banyak percobaan login. Silakan tunggu beberapa saat lalu coba lagi.';
+                }
+              }
+            } else if (xhr && xhr.status === 429) {
+              msg = 'Terlalu banyak percobaan login. Silakan tunggu beberapa saat lalu coba lagi.';
+            }
+            $('#form-pesan').html(msg);
+          },
+          complete: function() {
+            $submitBtn.prop('disabled', false);
           }
         });
         return false;
