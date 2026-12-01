@@ -378,6 +378,17 @@ class Login_rate_limiter
 	}
 
 	/**
+	 * Mendapatkan HTTP status code respons saat rate limit tercapai.
+	 *
+	 * @return int
+	 */
+	public function get_http_status_code()
+	{
+		$code = isset($this->config['http_status_code']) ? (int) $this->config['http_status_code'] : 200;
+		return ($code >= 100 && $code <= 599) ? $code : 200;
+	}
+
+	/**
 	 * Mendapatkan path direktori penyimpanan aktif (berguna untuk diagnostik/test).
 	 *
 	 * @return string|null
@@ -396,6 +407,7 @@ class Login_rate_limiter
 	{
 		return array(
 			'enabled' => TRUE,
+			'http_status_code' => 200,
 			'storage_path' => defined('APPPATH') ? APPPATH . 'cache' . DIRECTORY_SEPARATOR . 'rate_limit' : '',
 			'fallback_storage_path' => rtrim(sys_get_temp_dir(), '/\\') . DIRECTORY_SEPARATOR . 'ppid_rate_limit',
 			'gc_probability' => 1,

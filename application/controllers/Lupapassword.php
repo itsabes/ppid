@@ -35,8 +35,14 @@ class Lupapassword extends CI_Controller
             if (!$limit['allowed']) {
                 $retry_seconds = max(1, (int) $limit['retry_after']);
                 log_message('error', '[FORGOT_RATE_LIMIT] reason=' . $limit['reason'] . ' ip=' . $client_ip . ' retry_after=' . $retry_seconds);
-                $this->output->set_status_header(429);
-                $this->output->set_header('Retry-After: ' . $retry_seconds);
+
+                $status_code = $this->login_rate_limiter->get_http_status_code();
+                if ($status_code !== 200) {
+                    $this->output->set_status_header($status_code);
+                }
+                if ($status_code === 429) {
+                    $this->output->set_header('Retry-After: ' . $retry_seconds);
+                }
 
                 $data['title'] = 'Silahkan masukan email';
                 $data['email'] = $raw_email;

@@ -15,6 +15,9 @@ $config['rate_limit'] = array(
 	// Aktif/nonaktifkan seluruh mekanisme rate limit
 	'enabled' => TRUE,
 
+	// HTTP status code saat rate limit tercapai (200 agar tidak ditimpa jadi 403 oleh F5 BIG-IP WAF; ubah ke 429 jika WAF sudah mengizinkan 429)
+	'http_status_code' => 200,
+
 	// Direktori penyimpanan state rate limit (harus writable oleh web server)
 	'storage_path' => APPPATH . 'cache' . DIRECTORY_SEPARATOR . 'rate_limit',
 

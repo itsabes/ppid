@@ -115,7 +115,7 @@ class Auth extends CI_Controller
 	}
 
 	/**
-	 * Kirim respons HTTP 429 beserta header Retry-After dan catat log keamanan.
+	 * Kirim respons rate limit (default HTTP 200 agar tidak ditimpa F5 WAF, atau 429 sesuai konfigurasi) dan catat log keamanan.
 	 *
 	 * @param int $retry_after
 	 * @param string $context
@@ -129,11 +129,17 @@ class Auth extends CI_Controller
 		$masked_id = $identifier !== '' ? substr($this->login_rate_limiter->normalize_identifier($identifier), 0, 32) : '-';
 		log_message('error', '[AUTH_RATE_LIMIT] context=' . $context . ' ip=' . $client_ip . ' id=' . $masked_id . ' retry_after=' . $retry_seconds);
 
-		$this->output->set_status_header(429);
-		$this->output->set_header('Retry-After: ' . $retry_seconds);
+		$status_code = $this->login_rate_limiter->get_http_status_code();
+		if ($status_code !== 200) {
+			$this->output->set_status_header($status_code);
+		}
+		if ($status_code === 429) {
+			$this->output->set_header('Retry-After: ' . $retry_seconds);
+		}
 
 		echo json_encode(array(
 			'status' => 0,
+			'rate_limited' => TRUE,
 			'error' => '<p>' . $this->login_rate_limiter->format_retry_message($retry_seconds, $context) . '</p>',
 			'retry_after' => $retry_seconds,
 		));
